@@ -1,18 +1,59 @@
 import os
 import asyncio
+import uuid
 from threading import Thread
-from flask import Flask
+from flask import Flask, request, send_file, jsonify
 from pyrogram import Client, filters
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, Message
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
 
-# --- DUMMY WEB SERVER FOR RENDER FREE TIER ---
+# --- FLASK WEB SERVER & API ENDPOINTS ---
 web_app = Flask(__name__)
+UPLOAD_FOLDER = "api_temp"
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+
+DOMAIN_URL = "https://filemintbot.onrender.com"
 
 @web_app.route('/')
 def home():
-    return "FileMintBot is running successfully!"
+    return "FileMintBot API & Web Server is running successfully!"
+
+# REST API Endpoint for File Conversion
+@web_app.route('/api/convert', methods=['POST'])
+def api_convert():
+    if 'file' not in request.files:
+        return jsonify({"status": "error", "message": "No file provided"}), 400
+    
+    file = request.files['file']
+    mode = request.form.get("mode", "img2pdf") # Default conversion mode
+
+    if file.filename == '':
+        return jsonify({"status": "error", "message": "No selected file"}), 400
+
+    unique_id = str(uuid.uuid4())[:8]
+    input_filename = f"{unique_id}_{file.filename}"
+    input_path = os.path.join(UPLOAD_FOLDER, input_filename)
+    file.save(input_path)
+
+    output_filename = f"converted_{unique_id}.pdf"
+    output_path = os.path.join(UPLOAD_FOLDER, output_filename)
+
+    try:
+        if mode == "img2pdf":
+            with Image.open(input_path) as img:
+                img = img.convert("RGB")
+                img.save(output_path, "PDF", resolution=100.0)
+            
+            return send_file(output_path, as_attachment=True)
+        else:
+            return jsonify({"status": "error", "message": f"Unsupported API mode '{mode}'. Currently supported: 'img2pdf'"}), 400
+
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        if os.path.exists(input_path):
+            os.remove(input_path)
 
 def run_web():
     port = int(os.getenv("PORT", 8080))
@@ -28,7 +69,6 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "your_bot_token")
 
 app = Client("FileMintBot", api_id=API_ID, api_hash=API_HASH, bot_token=BOT_TOKEN)
 
-# User state & temp file tracker
 user_data = {}
 user_files = {}
 
@@ -36,7 +76,8 @@ def get_main_keyboard():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("📄 PDF", callback_data="menu_pdf"), InlineKeyboardButton("🖼 Image", callback_data="menu_image")],
         [InlineKeyboardButton("🎬 Video", callback_data="menu_video"), InlineKeyboardButton("🎵 Audio", callback_data="menu_audio")],
-        [InlineKeyboardButton("📁 Document", callback_data="menu_doc")]
+        [InlineKeyboardButton("📁 Document", callback_data="menu_doc")],
+        [InlineKeyboardButton("🔌 API Integration", callback_data="menu_api")]
     ])
 
 @app.on_message(filters.command("start"))
@@ -45,7 +86,7 @@ async def start_cmd(client: Client, message: Message):
         "👋 Welcome to Telegram Bot Converter!\n\n"
         "I can convert various types of files directly in Telegram:\n"
         "PDF, Image, Video, Audio, and Document.\n\n"
-        "Choose a converter category below to get started 👇"
+        "Choose a converter category or check API docs below 👇"
     )
     await message.reply_text(text, reply_markup=get_main_keyboard())
 
@@ -57,7 +98,39 @@ async def cb_handler(client: Client, callback: CallbackQuery):
     if data == "main_menu":
         await callback.message.edit_text("Choose a converter category below to get started 👇", reply_markup=get_main_keyboard())
 
-    # --- PDF MENU ---
+    # --- API DOCS MENU ---
+    elif data == "menu_api":
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("⬅️ Back", callback_data="main_menu")]
+        ])
+        
+        api_text = (
+            "🔌 **API Integration Documentation**\n\n"
+            "You can use our REST API to convert files programmatically!\n\n"
+            f"📌 **Endpoint:** `{DOMAIN_URL}/api/convert`\n"
+            "📌 **Method:** `POST`\n"
+            "📌 **Content-Type:** `multipart/form-data`\n\n"
+            "**Parameters:**\n"
+            "• `file`: Your file object (Required)\n"
+            "• `mode`: Conversion mode (e.g., `img2pdf`)\n\n"
+            "**Example Request (cURL):**\n"
+            "```bash\n"
+            f"curl -X POST {DOMAIN_URL}/api/convert \\\n"
+            "  -F 'file=@photo.jpg' \\\n"
+            "  -F 'mode=img2pdf' \\\n"
+            "  --output result.pdf\n"
+            "```\n"
+            "**Python Example:**\n"
+            "```python\n"
+            "import requests\n"
+            f"url = '{DOMAIN_URL}/api/convert'\n"
+            "files = {'file': open('photo.jpg', 'rb')}\n"
+            "res = requests.post(url, files=files, data={'mode': 'img2pdf'})\n"
+            "open('output.pdf', 'wb').write(res.content)\n"
+            "```"
+        )
+        await callback.message.edit_text(api_text, reply_markup=kb, disable_web_page_preview=True)
+
     elif data == "menu_pdf":
         kb = InlineKeyboardMarkup([
             [InlineKeyboardButton("Word → PDF", callback_data="conv_doc2pdf")],
@@ -70,7 +143,6 @@ async def cb_handler(client: Client, callback: CallbackQuery):
         ])
         await callback.message.edit_text("📄 **PDF**\n\nSelect conversion type:", reply_markup=kb)
 
-    # --- IMAGE MENU ---
     elif data == "menu_image":
         kb = InlineKeyboardMarkup([
             [InlineKeyboardButton("JPG → PNG", callback_data="conv_jpg2png"), InlineKeyboardButton("PNG → JPG", callback_data="conv_png2jpg")],
@@ -82,7 +154,6 @@ async def cb_handler(client: Client, callback: CallbackQuery):
         ])
         await callback.message.edit_text("🖼 **Image**\n\nSelect conversion type:", reply_markup=kb)
 
-    # --- VIDEO MENU ---
     elif data == "menu_video":
         kb = InlineKeyboardMarkup([
             [InlineKeyboardButton("MP4 → AVI", callback_data="conv_mp42avi"), InlineKeyboardButton("AVI → MP4", callback_data="conv_avi2mp4")],
@@ -93,7 +164,6 @@ async def cb_handler(client: Client, callback: CallbackQuery):
         ])
         await callback.message.edit_text("🎬 **Video**\n\nSelect conversion type:", reply_markup=kb)
 
-    # --- AUDIO MENU ---
     elif data == "menu_audio":
         kb = InlineKeyboardMarkup([
             [InlineKeyboardButton("MP3 → WAV", callback_data="conv_mp32wav"), InlineKeyboardButton("WAV → MP3", callback_data="conv_wav2mp3")],
@@ -103,7 +173,6 @@ async def cb_handler(client: Client, callback: CallbackQuery):
         ])
         await callback.message.edit_text("🎵 **Audio**\n\nSelect conversion type:", reply_markup=kb)
 
-    # --- DOCUMENT MENU ---
     elif data == "menu_doc":
         kb = InlineKeyboardMarkup([
             [InlineKeyboardButton("DOCX → PDF", callback_data="conv_docx2pdf")],
@@ -125,7 +194,6 @@ async def cb_handler(client: Client, callback: CallbackQuery):
 
         await callback.message.edit_text(f"✅ Mode Selected: `{mode}`\n\nNow send your file to convert.{extra_msg}")
 
-# Command to finalize multi-file operations (e.g. PDF Merge)
 @app.on_message(filters.command("done"))
 async def done_handler(client: Client, message: Message):
     user_id = message.from_user.id
@@ -142,7 +210,6 @@ async def done_handler(client: Client, message: Message):
 
         await message.reply_document(output_path)
         
-        # Cleanup
         os.remove(output_path)
         for pdf in user_files[user_id]:
             if os.path.exists(pdf): os.remove(pdf)
@@ -159,11 +226,16 @@ async def process_file(client: Client, message: Message):
 
     mode = user_data[user_id]
     status_msg = await message.reply_text("📥 Downloading file...")
-    file_path = await message.download()
+    
+    # Download Fix: Properly handle compressed photo vs document objects
+    if message.photo:
+        file_path = await client.download_media(message.photo)
+    else:
+        file_path = await message.download()
+
     output_path = f"converted_{user_id}"
 
     try:
-        # Multi-file support for PDF Merge
         if mode == "pdfmerge":
             user_files[user_id].append(file_path)
             await status_msg.edit_text(f"✅ Received file {len(user_files[user_id])}. Send another PDF or type `/done` to finish.")
@@ -175,26 +247,27 @@ async def process_file(client: Client, message: Message):
         if mode in ["jpg2png", "png2jpg", "png2webp", "webp2png", "webp2jpg", "jpg2webp"]:
             target_ext = mode.split("2")[1]
             output_file = f"{output_path}.{target_ext}"
-            img = Image.open(file_path)
-            if target_ext in ["jpg", "jpeg"]:
+            with Image.open(file_path) as img:
                 img = img.convert("RGB")
-            img.save(output_file)
+                img.save(output_file)
             await message.reply_document(output_file)
-            os.remove(output_file)
+            if os.path.exists(output_file): os.remove(output_file)
 
         elif mode == "imgcompress":
             output_file = f"{output_path}_compressed.jpg"
-            img = Image.open(file_path).convert("RGB")
-            img.save(output_file, optimize=True, quality=50)
+            with Image.open(file_path) as img:
+                img = img.convert("RGB")
+                img.save(output_file, optimize=True, quality=50)
             await message.reply_document(output_file)
-            os.remove(output_file)
+            if os.path.exists(output_file): os.remove(output_file)
 
         elif mode == "img2pdf":
             output_file = f"{output_path}.pdf"
-            img = Image.open(file_path).convert("RGB")
-            img.save(output_file, "PDF", resolution=100.0)
+            with Image.open(file_path) as img:
+                img = img.convert("RGB")
+                img.save(output_file, "PDF", resolution=100.0)
             await message.reply_document(output_file)
-            os.remove(output_file)
+            if os.path.exists(output_file): os.remove(output_file)
 
         # --- PDF OPERATIONS ---
         elif mode == "pdf2img":
@@ -249,7 +322,7 @@ async def process_file(client: Client, message: Message):
             proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             await proc.communicate()
             await message.reply_document(output_file)
-            os.remove(output_file)
+            if os.path.exists(output_file): os.remove(output_file)
 
         # --- DOCUMENT & OFFICE OPERATIONS (LibreOffice) ---
         elif mode in ["doc2pdf", "docx2pdf", "xlsx2pdf", "pptx2pdf", "txt2pdf"]:
@@ -268,9 +341,9 @@ async def process_file(client: Client, message: Message):
     except Exception as e:
         await status_msg.edit_text(f"❌ Conversion failed: `{str(e)}`")
     finally:
-        if mode != "pdfmerge" and os.path.exists(file_path):
+        if mode != "pdfmerge" and file_path and os.path.exists(file_path):
             os.remove(file_path)
 
 if __name__ == "__main__":
     app.run()
-                      
+            
