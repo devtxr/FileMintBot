@@ -330,16 +330,23 @@ async def process_file(client: Client, message: Message):
             await message.reply_document(output_file)
             if os.path.exists(output_file): os.remove(output_file)
 
-        # --- DOCUMENT & OFFICE OPERATIONS (LibreOffice) ---
+        # --- DOCUMENT & OFFICE OPERATIONS (LibreOffice Execution Fix) ---
         elif mode in ["doc2pdf", "docx2pdf", "xlsx2pdf", "pptx2pdf", "txt2pdf"]:
+            cmd = ["soffice", "--headless", "--convert-to", "pdf", file_path, "--outdir", "."]
             proc = await asyncio.create_subprocess_exec(
-                "libreoffice", "--headless", "--convert-to", "pdf", file_path, "--outdir", ".",
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE
             )
-            await proc.communicate()
-            gen_pdf = file_path.rsplit(".", 1)[0] + ".pdf"
-            await message.reply_document(gen_pdf)
-            if os.path.exists(gen_pdf): os.remove(gen_pdf)
+            stdout, stderr = await proc.communicate()
+
+            gen_pdf = os.path.splitext(file_path)[0] + ".pdf"
+            
+            if os.path.exists(gen_pdf):
+                await message.reply_document(gen_pdf)
+                os.remove(gen_pdf)
+            else:
+                raise Exception("LibreOffice conversion failed. Please ensure Dockerfile with LibreOffice is deployed.")
 
         await status_msg.delete()
         del user_data[user_id]
@@ -352,4 +359,4 @@ async def process_file(client: Client, message: Message):
 
 if __name__ == "__main__":
     app.run()
-            
+        
