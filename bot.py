@@ -7,6 +7,8 @@ from pyrogram import Client, filters
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, Message
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
+from reportlab.lib.pagesizes import letter
+from reportlab.pdfgen import canvas
 
 # --- FLASK WEB SERVER & API ENDPOINTS ---
 web_app = Flask(__name__)
@@ -83,6 +85,22 @@ def get_main_keyboard():
         [InlineKeyboardButton("🔌 API Integration", callback_data="menu_api")]
     ])
 
+def txt_to_pdf(txt_path, pdf_path):
+    c = canvas.Canvas(pdf_path, pagesize=letter)
+    width, height = letter
+    y = height - 40
+    
+    with open(txt_path, 'r', encoding='utf-8', errors='ignore') as file:
+        lines = file.readlines()
+
+    for line in lines:
+        if y < 40:
+            c.showPage()
+            y = height - 40
+        c.drawString(40, y, line.strip())
+        y -= 15
+    c.save()
+
 @app.on_message(filters.command("start"))
 async def start_cmd(client: Client, message: Message):
     text = (
@@ -98,13 +116,11 @@ async def cb_handler(client: Client, callback: CallbackQuery):
     data = callback.data
     user_id = callback.from_user.id
 
-    # Answer callback query to prevent button freezing/loading state
     await callback.answer()
 
     if data == "main_menu":
         await callback.message.edit_text("Choose a converter category below to get started 👇", reply_markup=get_main_keyboard())
 
-    # --- API DOCS MENU ---
     elif data == "menu_api":
         kb = InlineKeyboardMarkup([
             [InlineKeyboardButton("⬅️ Back", callback_data="main_menu")]
@@ -214,7 +230,7 @@ async def done_handler(client: Client, message: Message):
         merger.write(output_path)
         merger.close()
 
-        await message.reply_document(output_path)
+        await message.reply_document(document=output_path)
         
         os.remove(output_path)
         for pdf in user_files[user_id]:
@@ -233,7 +249,6 @@ async def process_file(client: Client, message: Message):
     mode = user_data[user_id]
     status_msg = await message.reply_text("📥 Downloading file...")
     
-    # Download Fix: Properly handle compressed photo vs document objects
     if message.photo:
         file_path = await client.download_media(message.photo)
     else:
@@ -256,7 +271,7 @@ async def process_file(client: Client, message: Message):
             with Image.open(file_path) as img:
                 img = img.convert("RGB")
                 img.save(output_file)
-            await message.reply_document(output_file)
+            await message.reply_document(document=output_file)
             if os.path.exists(output_file): os.remove(output_file)
 
         elif mode == "imgcompress":
@@ -264,7 +279,7 @@ async def process_file(client: Client, message: Message):
             with Image.open(file_path) as img:
                 img = img.convert("RGB")
                 img.save(output_file, optimize=True, quality=50)
-            await message.reply_document(output_file)
+            await message.reply_document(document=output_file)
             if os.path.exists(output_file): os.remove(output_file)
 
         elif mode == "img2pdf":
@@ -272,7 +287,7 @@ async def process_file(client: Client, message: Message):
             with Image.open(file_path) as img:
                 img = img.convert("RGB")
                 img.save(output_file, "PDF", resolution=100.0)
-            await message.reply_document(output_file)
+            await message.reply_document(document=output_file)
             if os.path.exists(output_file): os.remove(output_file)
 
         # --- PDF OPERATIONS ---
@@ -284,7 +299,7 @@ async def process_file(client: Client, message: Message):
             await proc.communicate()
             for f in os.listdir("."):
                 if f.startswith(f"converted_{user_id}_page"):
-                    await message.reply_document(f)
+                    await message.reply_document(document=f)
                     os.remove(f)
 
         elif mode == "pdfsplit":
@@ -295,7 +310,7 @@ async def process_file(client: Client, message: Message):
                 split_file = f"{output_path}_page_{i+1}.pdf"
                 writer.write(split_file)
                 writer.close()
-                await message.reply_document(split_file)
+                await message.reply_document(document=split_file)
                 os.remove(split_file)
 
         elif mode == "pdfcompress":
@@ -307,7 +322,8 @@ async def process_file(client: Client, message: Message):
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
             )
             await proc.communicate()
-            await message.reply_document(output_file if os.path.exists(output_file) else file_path)
+            final_file = output_file if os.path.exists(output_file) else file_path
+            await message.reply_document(document=final_file)
             if os.path.exists(output_file): os.remove(output_file)
 
         # --- VIDEO & AUDIO OPERATIONS (FFmpeg) ---
@@ -327,11 +343,17 @@ async def process_file(client: Client, message: Message):
 
             proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             await proc.communicate()
-            await message.reply_document(output_file)
+            await message.reply_document(document=output_file)
             if os.path.exists(output_file): os.remove(output_file)
 
-        # --- DOCUMENT & OFFICE OPERATIONS (LibreOffice Execution Fix) ---
-        elif mode in ["doc2pdf", "docx2pdf", "xlsx2pdf", "pptx2pdf", "txt2pdf"]:
+        # --- DOCUMENT OPERATIONS ---
+        elif mode == "txt2pdf":
+            output_file = f"{output_path}.pdf"
+            txt_to_pdf(file_path, output_file)
+            await message.reply_document(document=output_file)
+            if os.path.exists(output_file): os.remove(output_file)
+
+        elif mode in ["doc2pdf", "docx2pdf", "xlsx2pdf", "pptx2pdf"]:
             cmd = ["soffice", "--headless", "--convert-to", "pdf", file_path, "--outdir", "."]
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -343,10 +365,10 @@ async def process_file(client: Client, message: Message):
             gen_pdf = os.path.splitext(file_path)[0] + ".pdf"
             
             if os.path.exists(gen_pdf):
-                await message.reply_document(gen_pdf)
+                await message.reply_document(document=gen_pdf)
                 os.remove(gen_pdf)
             else:
-                raise Exception("LibreOffice conversion failed. Please ensure Dockerfile with LibreOffice is deployed.")
+                raise Exception("LibreOffice conversion failed. DOCX/XLSX/PPTX to PDF requires a Docker environment with LibreOffice installed.")
 
         await status_msg.delete()
         del user_data[user_id]
