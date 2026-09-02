@@ -1,16 +1,20 @@
 FROM python:3.10-slim
 
+# System dependencies install karein (LibreOffice + Poppler + Ghostscript)
 RUN apt-get update && apt-get install -y \
-    ffmpeg \
-    poppler-utils \
     libreoffice \
+    poppler-utils \
+    ghostscript \
+    ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-CMD ["python", "bot.py"]
+EXPOSE 8080
 
+CMD ["python", "bot.py"]
