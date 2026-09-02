@@ -1,0 +1,263 @@
+import os
+import asyncio
+from pyrogram import Client, filters
+from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, Message
+from PIL import Image
+from pypdf import PdfReader, PdfWriter
+
+API_ID = int(os.getenv("API_ID", "123456"))
+API_HASH = os.getenv("API_HASH", "your_api_hash")
+BOT_TOKEN = os.getenv("BOT_TOKEN", "your_bot_token")
+
+app = Client("FileMintBot", api_id=API_ID, api_hash=API_HASH, bot_token=BOT_TOKEN)
+
+# User state & temp file tracker
+user_data = {}
+user_files = {}
+
+def get_main_keyboard():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("📄 PDF", callback_data="menu_pdf"), InlineKeyboardButton("🖼 Image", callback_data="menu_image")],
+        [InlineKeyboardButton("🎬 Video", callback_data="menu_video"), InlineKeyboardButton("🎵 Audio", callback_data="menu_audio")],
+        [InlineKeyboardButton("📁 Document", callback_data="menu_doc")]
+    ])
+
+@app.on_message(filters.command("start"))
+async def start_cmd(client: Client, message: Message):
+    text = (
+        "👋 Welcome to Telegram Bot Converter!\n\n"
+        "I can convert various types of files directly in Telegram:\n"
+        "PDF, Image, Video, Audio, and Document.\n\n"
+        "Choose a converter category below to get started 👇"
+    )
+    await message.reply_text(text, reply_markup=get_main_keyboard())
+
+@app.on_callback_query()
+async def cb_handler(client: Client, callback: CallbackQuery):
+    data = callback.data
+    user_id = callback.from_user.id
+
+    if data == "main_menu":
+        await callback.message.edit_text("Choose a converter category below to get started 👇", reply_markup=get_main_keyboard())
+
+    # --- PDF MENU ---
+    elif data == "menu_pdf":
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("Word → PDF", callback_data="conv_doc2pdf")],
+            [InlineKeyboardButton("Image → PDF", callback_data="conv_img2pdf")],
+            [InlineKeyboardButton("PDF → Image", callback_data="conv_pdf2img")],
+            [InlineKeyboardButton("Merge PDF", callback_data="conv_pdfmerge")],
+            [InlineKeyboardButton("Split PDF", callback_data="conv_pdfsplit")],
+            [InlineKeyboardButton("Compress PDF", callback_data="conv_pdfcompress")],
+            [InlineKeyboardButton("⬅️ Back", callback_data="main_menu")]
+        ])
+        await callback.message.edit_text("📄 **PDF**\n\nSelect conversion type:", reply_markup=kb)
+
+    # --- IMAGE MENU ---
+    elif data == "menu_image":
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("JPG → PNG", callback_data="conv_jpg2png"), InlineKeyboardButton("PNG → JPG", callback_data="conv_png2jpg")],
+            [InlineKeyboardButton("PNG → WEBP", callback_data="conv_png2webp"), InlineKeyboardButton("WEBP → PNG", callback_data="conv_webp2png")],
+            [InlineKeyboardButton("WEBP → JPG", callback_data="conv_webp2jpg"), InlineKeyboardButton("JPG → WEBP", callback_data="conv_jpg2webp")],
+            [InlineKeyboardButton("Resize Image", callback_data="conv_imgresize")],
+            [InlineKeyboardButton("Compress Image", callback_data="conv_imgcompress")],
+            [InlineKeyboardButton("⬅️ Back", callback_data="main_menu")]
+        ])
+        await callback.message.edit_text("🖼 **Image**\n\nSelect conversion type:", reply_markup=kb)
+
+    # --- VIDEO MENU ---
+    elif data == "menu_video":
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("MP4 → AVI", callback_data="conv_mp42avi"), InlineKeyboardButton("AVI → MP4", callback_data="conv_avi2mp4")],
+            [InlineKeyboardButton("MP4 → GIF", callback_data="conv_mp42gif")],
+            [InlineKeyboardButton("Compress Video", callback_data="conv_vidcompress")],
+            [InlineKeyboardButton("Extract Audio", callback_data="conv_video2audio")],
+            [InlineKeyboardButton("⬅️ Back", callback_data="main_menu")]
+        ])
+        await callback.message.edit_text("🎬 **Video**\n\nSelect conversion type:", reply_markup=kb)
+
+    # --- AUDIO MENU ---
+    elif data == "menu_audio":
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("MP3 → WAV", callback_data="conv_mp32wav"), InlineKeyboardButton("WAV → MP3", callback_data="conv_wav2mp3")],
+            [InlineKeyboardButton("OGG → MP3", callback_data="conv_ogg2mp3")],
+            [InlineKeyboardButton("Trim Audio", callback_data="conv_audiotrim")],
+            [InlineKeyboardButton("⬅️ Back", callback_data="main_menu")]
+        ])
+        await callback.message.edit_text("🎵 **Audio**\n\nSelect conversion type:", reply_markup=kb)
+
+    # --- DOCUMENT MENU ---
+    elif data == "menu_doc":
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("DOCX → PDF", callback_data="conv_docx2pdf")],
+            [InlineKeyboardButton("XLSX → PDF", callback_data="conv_xlsx2pdf")],
+            [InlineKeyboardButton("PPTX → PDF", callback_data="conv_pptx2pdf")],
+            [InlineKeyboardButton("TXT → PDF", callback_data="conv_txt2pdf")],
+            [InlineKeyboardButton("⬅️ Back", callback_data="main_menu")]
+        ])
+        await callback.message.edit_text("📁 **Document**\n\nSelect conversion type:", reply_markup=kb)
+
+    elif data.startswith("conv_"):
+        mode = data.replace("conv_", "")
+        user_data[user_id] = mode
+        user_files[user_id] = []
+        
+        extra_msg = ""
+        if mode == "pdfmerge":
+            extra_msg = "\n(Send 2 or more PDF files one by one, then type /done to merge)."
+        elif mode == "imgresize":
+            extra_msg = "\n(Send image, then reply with dimensions e.g. `800x600`)."
+        elif mode == "audiotrim":
+            extra_msg = "\n(Send audio file, then reply with start and end time in seconds e.g. `10 30`)."
+
+        await callback.message.edit_text(f"✅ Mode Selected: `{mode}`\n\nNow send your file to convert.{extra_msg}")
+
+# Command to finalize multi-file operations (e.g. PDF Merge)
+@app.on_message(filters.command("done"))
+async def done_handler(client: Client, message: Message):
+    user_id = message.from_user.id
+    if user_data.get(user_id) == "pdfmerge" and user_files.get(user_id):
+        status_msg = await message.reply_text("🔄 Merging PDFs...")
+        merger = PdfWriter()
+        
+        for pdf in user_files[user_id]:
+            merger.append(pdf)
+            
+        output_path = f"merged_{user_id}.pdf"
+        merger.write(output_path)
+        merger.close()
+
+        await message.reply_document(output_path)
+        
+        # Cleanup
+        os.remove(output_path)
+        for pdf in user_files[user_id]:
+            if os.path.exists(pdf): os.remove(pdf)
+        del user_data[user_id]
+        del user_files[user_id]
+        await status_msg.delete()
+
+@app.on_message(filters.document | filters.photo | filters.video | filters.audio)
+async def process_file(client: Client, message: Message):
+    user_id = message.from_user.id
+    if user_id not in user_data:
+        await message.reply_text("Please press `/start` and select a conversion mode first.")
+        return
+
+    mode = user_data[user_id]
+    status_msg = await message.reply_text("📥 Downloading file...")
+    file_path = await message.download()
+    output_path = f"converted_{user_id}"
+
+    try:
+        # Multi-file support for PDF Merge
+        if mode == "pdfmerge":
+            user_files[user_id].append(file_path)
+            await status_msg.edit_text(f"✅ Received file {len(user_files[user_id])}. Send another PDF or type `/done` to finish.")
+            return
+
+        await status_msg.edit_text("🔄 Processing file...")
+
+        # --- IMAGE OPERATIONS ---
+        if mode in ["jpg2png", "png2jpg", "png2webp", "webp2png", "webp2jpg", "jpg2webp"]:
+            target_ext = mode.split("2")[1]
+            output_file = f"{output_path}.{target_ext}"
+            img = Image.open(file_path)
+            if target_ext in ["jpg", "jpeg"]:
+                img = img.convert("RGB")
+            img.save(output_file)
+            await message.reply_document(output_file)
+            os.remove(output_file)
+
+        elif mode == "imgcompress":
+            output_file = f"{output_path}_compressed.jpg"
+            img = Image.open(file_path).convert("RGB")
+            img.save(output_file, optimize=True, quality=50)
+            await message.reply_document(output_file)
+            os.remove(output_file)
+
+        elif mode == "img2pdf":
+            output_file = f"{output_path}.pdf"
+            img = Image.open(file_path).convert("RGB")
+            img.save(output_file, "PDF", resolution=100.0)
+            await message.reply_document(output_file)
+            os.remove(output_file)
+
+        # --- PDF OPERATIONS ---
+        elif mode == "pdf2img":
+            proc = await asyncio.create_subprocess_exec(
+                "pdftoppm", "-png", "-r", "150", file_path, f"{output_path}_page",
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            )
+            await proc.communicate()
+            for f in os.listdir("."):
+                if f.startswith(f"converted_{user_id}_page"):
+                    await message.reply_document(f)
+                    os.remove(f)
+
+        elif mode == "pdfsplit":
+            reader = PdfReader(file_path)
+            for i, page in enumerate(reader.pages):
+                writer = PdfWriter()
+                writer.add_page(page)
+                split_file = f"{output_path}_page_{i+1}.pdf"
+                writer.write(split_file)
+                writer.close()
+                await message.reply_document(split_file)
+                os.remove(split_file)
+
+        elif mode == "pdfcompress":
+            output_file = f"{output_path}_compressed.pdf"
+            proc = await asyncio.create_subprocess_exec(
+                "gs", "-sDEVICE=pdfwrite", "-dCompatibilityLevel=1.4",
+                "-dPDFSETTINGS=/ebook", "-dNOPAUSE", "-dQUIET", "-dBATCH",
+                f"-sOutputFile={output_file}", file_path,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            )
+            await proc.communicate()
+            await message.reply_document(output_file if os.path.exists(output_file) else file_path)
+            if os.path.exists(output_file): os.remove(output_file)
+
+        # --- VIDEO & AUDIO OPERATIONS (FFmpeg) ---
+        elif mode in ["mp42avi", "avi2mp4", "mp42gif", "video2audio", "mp32wav", "wav2mp3", "ogg2mp3", "vidcompress"]:
+            ext_map = {
+                "mp42avi": "avi", "avi2mp4": "mp4", "mp42gif": "gif",
+                "video2audio": "mp3", "mp32wav": "wav", "wav2mp3": "mp3", 
+                "ogg2mp3": "mp3", "vidcompress": "mp4"
+            }
+            target_ext = ext_map[mode]
+            output_file = f"{output_path}.{target_ext}"
+            
+            cmd = ["ffmpeg", "-y", "-i", file_path]
+            if mode == "vidcompress":
+                cmd.extend(["-vcodec", "libx264", "-crf", "28"])
+            cmd.append(output_file)
+
+            proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            await proc.communicate()
+            await message.reply_document(output_file)
+            os.remove(output_file)
+
+        # --- DOCUMENT & OFFICE OPERATIONS (LibreOffice) ---
+        elif mode in ["doc2pdf", "docx2pdf", "xlsx2pdf", "pptx2pdf", "txt2pdf"]:
+            proc = await asyncio.create_subprocess_exec(
+                "libreoffice", "--headless", "--convert-to", "pdf", file_path, "--outdir", ".",
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            )
+            await proc.communicate()
+            gen_pdf = file_path.rsplit(".", 1)[0] + ".pdf"
+            await message.reply_document(gen_pdf)
+            if os.path.exists(gen_pdf): os.remove(gen_pdf)
+
+        await status_msg.delete()
+        del user_data[user_id]
+
+    except Exception as e:
+        await status_msg.edit_text(f"❌ Conversion failed: `{str(e)}`")
+    finally:
+        if mode != "pdfmerge" and os.path.exists(file_path):
+            os.remove(file_path)
+
+if __name__ == "__main__":
+    app.run()
+             
