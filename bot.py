@@ -19,17 +19,23 @@ DOMAIN_URL = "https://filemintbot.onrender.com"
 def home():
     return "FileMintBot API & Web Server is running successfully!"
 
-# REST API Endpoint for File Conversion
+# REST API Endpoint for PDF Conversion
 @web_app.route('/api/convert', methods=['POST'])
 def api_convert():
     if 'file' not in request.files:
         return jsonify({"status": "error", "message": "No file provided"}), 400
     
     file = request.files['file']
-    mode = request.form.get("mode", "img2pdf") # Default conversion mode
+    mode = request.form.get("mode", "img2pdf") # Default conversion mode: PDF
 
     if file.filename == '':
         return jsonify({"status": "error", "message": "No selected file"}), 400
+
+    if mode != "img2pdf":
+        return jsonify({
+            "status": "error", 
+            "message": f"Mode '{mode}' is not supported via API. Currently, API only supports PDF conversion ('img2pdf'). Other modes are available directly in the Telegram Bot interface."
+        }), 400
 
     unique_id = str(uuid.uuid4())[:8]
     input_filename = f"{unique_id}_{file.filename}"
@@ -40,14 +46,11 @@ def api_convert():
     output_path = os.path.join(UPLOAD_FOLDER, output_filename)
 
     try:
-        if mode == "img2pdf":
-            with Image.open(input_path) as img:
-                img = img.convert("RGB")
-                img.save(output_path, "PDF", resolution=100.0)
-            
-            return send_file(output_path, as_attachment=True)
-        else:
-            return jsonify({"status": "error", "message": f"Unsupported API mode '{mode}'. Currently supported: 'img2pdf'"}), 400
+        with Image.open(input_path) as img:
+            img = img.convert("RGB")
+            img.save(output_path, "PDF", resolution=100.0)
+        
+        return send_file(output_path, as_attachment=True)
 
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
@@ -95,6 +98,9 @@ async def cb_handler(client: Client, callback: CallbackQuery):
     data = callback.data
     user_id = callback.from_user.id
 
+    # Answer callback query to prevent button freezing/loading state
+    await callback.answer()
+
     if data == "main_menu":
         await callback.message.edit_text("Choose a converter category below to get started 👇", reply_markup=get_main_keyboard())
 
@@ -105,14 +111,14 @@ async def cb_handler(client: Client, callback: CallbackQuery):
         ])
         
         api_text = (
-            "🔌 **API Integration Documentation**\n\n"
-            "You can use our REST API to convert files programmatically!\n\n"
+            "🔌 **API Integration Documentation (PDF Only)**\n\n"
+            "You can use our REST API to convert images to PDF programmatically!\n\n"
             f"📌 **Endpoint:** `{DOMAIN_URL}/api/convert`\n"
             "📌 **Method:** `POST`\n"
             "📌 **Content-Type:** `multipart/form-data`\n\n"
             "**Parameters:**\n"
-            "• `file`: Your file object (Required)\n"
-            "• `mode`: Conversion mode (e.g., `img2pdf`)\n\n"
+            "• `file`: Your image file object (Required)\n"
+            "• `mode`: `img2pdf` (Default)\n\n"
             "**Example Request (cURL):**\n"
             "```bash\n"
             f"curl -X POST {DOMAIN_URL}/api/convert \\\n"
@@ -346,4 +352,5 @@ async def process_file(client: Client, message: Message):
 
 if __name__ == "__main__":
     app.run()
-            
+
+```
