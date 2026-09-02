@@ -1,9 +1,26 @@
 import os
 import asyncio
+from threading import Thread
+from flask import Flask
 from pyrogram import Client, filters
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, Message
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
+
+# --- DUMMY WEB SERVER FOR RENDER FREE TIER ---
+web_app = Flask(__name__)
+
+@web_app.route('/')
+def home():
+    return "FileMintBot is running successfully!"
+
+def run_web():
+    port = int(os.getenv("PORT", 8080))
+    web_app.run(host="0.0.0.0", port=port)
+
+# Start web server in background thread to satisfy Render's port check
+Thread(target=run_web, daemon=True).start()
+# ---------------------------------------------
 
 API_ID = int(os.getenv("API_ID", "123456"))
 API_HASH = os.getenv("API_HASH", "your_api_hash")
@@ -105,10 +122,6 @@ async def cb_handler(client: Client, callback: CallbackQuery):
         extra_msg = ""
         if mode == "pdfmerge":
             extra_msg = "\n(Send 2 or more PDF files one by one, then type /done to merge)."
-        elif mode == "imgresize":
-            extra_msg = "\n(Send image, then reply with dimensions e.g. `800x600`)."
-        elif mode == "audiotrim":
-            extra_msg = "\n(Send audio file, then reply with start and end time in seconds e.g. `10 30`)."
 
         await callback.message.edit_text(f"✅ Mode Selected: `{mode}`\n\nNow send your file to convert.{extra_msg}")
 
@@ -260,4 +273,4 @@ async def process_file(client: Client, message: Message):
 
 if __name__ == "__main__":
     app.run()
-             
+                      
