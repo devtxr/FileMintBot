@@ -300,16 +300,25 @@ async def process_file(client: Client, message: Message):
 
         # --- PDF OPERATIONS ---
         elif mode == "pdf2img":
+            # Optimized DPI: 100 for fast processing
             proc = await asyncio.create_subprocess_exec(
-                "pdftoppm", "-png", "-r", "150", file_path, f"{output_path}_page",
+                "pdftoppm", "-png", "-r", "100", file_path, f"{output_path}_page",
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
             )
             await proc.communicate()
-            for f in os.listdir("."):
-                if f.startswith(f"converted_{user_id}_page"):
-                    abs_f = os.path.abspath(f)
-                    await message.reply_document(document=abs_f)
-                    os.remove(abs_f)
+            
+            generated_files = sorted([
+                os.path.abspath(f) for f in os.listdir(".") 
+                if f.startswith(f"converted_{user_id}_page")
+            ])
+            
+            if generated_files:
+                for img_file in generated_files:
+                    await message.reply_document(document=img_file)
+                    if os.path.exists(img_file):
+                        os.remove(img_file)
+            else:
+                raise Exception("PDF to Image conversion failed.")
 
         elif mode == "pdfsplit":
             reader = PdfReader(file_path)
@@ -402,4 +411,4 @@ async def process_file(client: Client, message: Message):
 
 if __name__ == "__main__":
     app.run()
-    
+             
