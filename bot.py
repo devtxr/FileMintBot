@@ -270,13 +270,9 @@ async def process_file(client: Client, message: Message):
         if mode in ["jpg2png", "png2jpg", "png2webp", "webp2png", "webp2jpg", "jpg2webp"]:
             target_ext = mode.split("2")[1]
             output_file = f"{output_path}.{target_ext}"
-            
             with Image.open(file_path) as img:
                 img = img.convert("RGB")
-                if target_ext == "webp":
-                    img.save(output_file, "WEBP", quality=80, method=0)
-                else:
-                    img.save(output_file)
+                img.save(output_file)
             
             if os.path.exists(output_file):
                 await message.reply_document(document=output_file)
@@ -304,6 +300,7 @@ async def process_file(client: Client, message: Message):
 
         # --- PDF OPERATIONS ---
         elif mode == "pdf2img":
+            # Optimized DPI: 100 for fast processing
             proc = await asyncio.create_subprocess_exec(
                 "pdftoppm", "-png", "-r", "100", file_path, f"{output_path}_page",
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
@@ -414,3 +411,4 @@ async def process_file(client: Client, message: Message):
 
 if __name__ == "__main__":
     app.run()
+             
