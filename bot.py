@@ -226,13 +226,14 @@ async def done_handler(client: Client, message: Message):
         for pdf in user_files[user_id]:
             merger.append(pdf)
             
-        output_path = f"merged_{user_id}.pdf"
+        output_path = os.path.abspath(f"merged_{user_id}.pdf")
         merger.write(output_path)
         merger.close()
 
-        await message.reply_document(document=output_path)
+        if os.path.exists(output_path):
+            await message.reply_document(document=output_path)
+            os.remove(output_path)
         
-        os.remove(output_path)
         for pdf in user_files[user_id]:
             if os.path.exists(pdf): os.remove(pdf)
         del user_data[user_id]
@@ -254,7 +255,8 @@ async def process_file(client: Client, message: Message):
     else:
         file_path = await message.download()
 
-    output_path = f"converted_{user_id}"
+    file_path = os.path.abspath(file_path)
+    output_path = os.path.abspath(f"converted_{user_id}")
 
     try:
         if mode == "pdfmerge":
@@ -271,24 +273,30 @@ async def process_file(client: Client, message: Message):
             with Image.open(file_path) as img:
                 img = img.convert("RGB")
                 img.save(output_file)
-            await message.reply_document(document=output_file)
-            if os.path.exists(output_file): os.remove(output_file)
+            
+            if os.path.exists(output_file):
+                await message.reply_document(document=output_file)
+                os.remove(output_file)
 
         elif mode == "imgcompress":
             output_file = f"{output_path}_compressed.jpg"
             with Image.open(file_path) as img:
                 img = img.convert("RGB")
                 img.save(output_file, optimize=True, quality=50)
-            await message.reply_document(document=output_file)
-            if os.path.exists(output_file): os.remove(output_file)
+            
+            if os.path.exists(output_file):
+                await message.reply_document(document=output_file)
+                os.remove(output_file)
 
         elif mode == "img2pdf":
             output_file = f"{output_path}.pdf"
             with Image.open(file_path) as img:
                 img = img.convert("RGB")
                 img.save(output_file, "PDF", resolution=100.0)
-            await message.reply_document(document=output_file)
-            if os.path.exists(output_file): os.remove(output_file)
+            
+            if os.path.exists(output_file):
+                await message.reply_document(document=output_file)
+                os.remove(output_file)
 
         # --- PDF OPERATIONS ---
         elif mode == "pdf2img":
@@ -299,8 +307,9 @@ async def process_file(client: Client, message: Message):
             await proc.communicate()
             for f in os.listdir("."):
                 if f.startswith(f"converted_{user_id}_page"):
-                    await message.reply_document(document=f)
-                    os.remove(f)
+                    abs_f = os.path.abspath(f)
+                    await message.reply_document(document=abs_f)
+                    os.remove(abs_f)
 
         elif mode == "pdfsplit":
             reader = PdfReader(file_path)
@@ -310,8 +319,9 @@ async def process_file(client: Client, message: Message):
                 split_file = f"{output_path}_page_{i+1}.pdf"
                 writer.write(split_file)
                 writer.close()
-                await message.reply_document(document=split_file)
-                os.remove(split_file)
+                if os.path.exists(split_file):
+                    await message.reply_document(document=split_file)
+                    os.remove(split_file)
 
         elif mode == "pdfcompress":
             output_file = f"{output_path}_compressed.pdf"
@@ -323,8 +333,9 @@ async def process_file(client: Client, message: Message):
             )
             await proc.communicate()
             final_file = output_file if os.path.exists(output_file) else file_path
-            await message.reply_document(document=final_file)
-            if os.path.exists(output_file): os.remove(output_file)
+            if os.path.exists(final_file):
+                await message.reply_document(document=final_file)
+                if os.path.exists(output_file): os.remove(output_file)
 
         # --- VIDEO & AUDIO OPERATIONS (FFmpeg) ---
         elif mode in ["mp42avi", "avi2mp4", "mp42gif", "video2audio", "mp32wav", "wav2mp3", "ogg2mp3", "vidcompress"]:
@@ -337,21 +348,31 @@ async def process_file(client: Client, message: Message):
             output_file = f"{output_path}.{target_ext}"
             
             cmd = ["ffmpeg", "-y", "-i", file_path]
-            if mode == "vidcompress":
+            if mode == "video2audio":
+                cmd.extend(["-vn", "-acodec", "libmp3lame", "-q:a", "2"])
+            elif mode == "vidcompress":
                 cmd.extend(["-vcodec", "libx264", "-crf", "28"])
             cmd.append(output_file)
 
             proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-            await proc.communicate()
-            await message.reply_document(document=output_file)
-            if os.path.exists(output_file): os.remove(output_file)
+            stdout, stderr = await proc.communicate()
+
+            if os.path.exists(output_file):
+                if mode == "video2audio":
+                    await message.reply_audio(audio=output_file)
+                else:
+                    await message.reply_document(document=output_file)
+                os.remove(output_file)
+            else:
+                raise Exception(f"FFmpeg processing failed: {stderr.decode()}")
 
         # --- DOCUMENT OPERATIONS ---
         elif mode == "txt2pdf":
             output_file = f"{output_path}.pdf"
             txt_to_pdf(file_path, output_file)
-            await message.reply_document(document=output_file)
-            if os.path.exists(output_file): os.remove(output_file)
+            if os.path.exists(output_file):
+                await message.reply_document(document=output_file)
+                os.remove(output_file)
 
         elif mode in ["doc2pdf", "docx2pdf", "xlsx2pdf", "pptx2pdf"]:
             cmd = ["soffice", "--headless", "--convert-to", "pdf", file_path, "--outdir", "."]
@@ -362,13 +383,13 @@ async def process_file(client: Client, message: Message):
             )
             stdout, stderr = await proc.communicate()
 
-            gen_pdf = os.path.splitext(file_path)[0] + ".pdf"
+            gen_pdf = os.path.abspath(os.path.splitext(file_path)[0] + ".pdf")
             
             if os.path.exists(gen_pdf):
                 await message.reply_document(document=gen_pdf)
                 os.remove(gen_pdf)
             else:
-                raise Exception("LibreOffice conversion failed. DOCX/XLSX/PPTX to PDF requires a Docker environment with LibreOffice installed.")
+                raise Exception("LibreOffice conversion failed. Docker environment is required for Office files.")
 
         await status_msg.delete()
         del user_data[user_id]
@@ -381,4 +402,4 @@ async def process_file(client: Client, message: Message):
 
 if __name__ == "__main__":
     app.run()
-        
+    
